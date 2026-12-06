@@ -2,7 +2,7 @@
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Twelvefold Veil Archipelago</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#171b19;color:#f4ead5;font:16px system-ui;display:flex;flex-direction:column;height:100vh;height:100dvh}header{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:.75rem 1rem}h1{font:1.35rem Georgia;margin:0 auto 0 0}button,select{font:inherit;color:inherit;background:#2e3832;border:1px solid #9d987e;border-radius:.25rem;padding:.45rem .7rem;cursor:pointer}button:focus-visible,select:focus-visible,svg:focus-visible,g[role=button]:focus-visible{outline:3px solid #ffe2a1;outline-offset:3px}svg{min-height:0;flex:1;width:100%;touch-action:none;cursor:grab}svg:active{cursor:grabbing}g[role=button]{cursor:pointer}#note{position:absolute;bottom:1rem;left:1rem;right:1rem;max-width:28rem;background:#171b19;padding:1rem;border:1px solid #9d987e;border-radius:.25rem}#note button{float:right}#note p{margin:.5rem 0 0}a{color:#f6d492}
+*{box-sizing:border-box}body{margin:0;background:#171b19;color:#f4ead5;font:16px system-ui;display:flex;flex-direction:column;height:100vh;height:100dvh}header{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:.75rem 1rem}header,#travel{justify-content:center;text-align:center}h1{font:1.35rem Georgia;margin:0;flex-basis:100%}button,select{font:inherit;color:inherit;background:#2e3832;border:1px solid #9d987e;border-radius:.25rem;padding:.45rem .7rem;cursor:pointer}button:focus-visible,select:focus-visible,svg:focus-visible,g[role=button]:focus-visible{outline:3px solid #ffe2a1;outline-offset:3px}svg{min-height:0;flex:1;width:100%;touch-action:none;cursor:grab}svg:active{cursor:grabbing}g[role=button]{cursor:pointer}#note{position:absolute;bottom:1rem;left:1rem;right:1rem;max-width:28rem;background:#171b19;padding:1rem;border:1px solid #9d987e;border-radius:.25rem}#note button{float:right}#note p{margin:.5rem 0 0}a{color:#f6d492}
 
 #travel{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:0 1rem .6rem}
 #travel button[aria-pressed=true]{background:#f4ead5;color:#171b19}
@@ -10,6 +10,11 @@
 #sailing-speed{width:4.5rem;font:inherit;color:inherit;background:#2e3832;border:1px solid #9d987e;border-radius:.25rem;padding:.25rem}
 #ship-token{cursor:move}
 #ruler-line{fill:none;stroke:#ffe2a1;stroke-width:3;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
+#help{width:min(30rem,calc(100% - 2rem));max-height:calc(100% - 2rem);padding:1.25rem;background:#171b19;color:#f4ead5;border:1px solid #9d987e;border-radius:.4rem}
+#help::backdrop{background:#1119}
+#help h2{font:1.35rem Georgia;margin:0 0 .75rem}
+#help p{margin:.65rem 0}
+#help form{display:flex;justify-content:flex-end;margin-top:1rem}
 </style>
 <header><h1>Twelvefold Veil Archipelago</h1><select id="islands" aria-label="Find an island"><option value="">Find an island</option></select><button id="out" aria-label="Zoom out">−</button><button id="in" aria-label="Zoom in">+</button><button id="reset">Reset</button></header>
 <div id="travel" role="group" aria-label="Travel tools">
@@ -26,6 +31,12 @@
   <path d="M-.67 .25H.67L.42 .58H-.39ZM-.07 -.67V.1H-.55ZM.06 -.55L.52 .1H.06Z" fill="#fff2cd"/>
 </g></svg>
 <aside id="note" hidden><button id="close" aria-label="Close island details">×</button><strong id="name"></strong><p id="description"></p></aside>
+<dialog id="help" aria-labelledby="help-title">
+  <h2 id="help-title">Using the map</h2>
+  <p><strong>Measure route.</strong> Select Measure route and tap your starting point, then add waypoints. The toolbar shows distance and sailing time.</p>
+  <p><strong>Place ship.</strong> Select Place ship, drag the ship to a location, then click or tap anywhere off the icon to finish.</p>
+  <form method="dialog"><button autofocus>Got it</button></form>
+</dialog>
 <script>
 const locations = [
   {name:"Greater Sedna", x:350, y:920, description:"The oldest island in the archipelago and home to Black Brine."},
@@ -125,7 +136,7 @@ function updateRoute() {
   get("ruler-line").setAttribute("points", route.map(point => [point.x, point.y].join(",")).join(" "));
   const distance = route.slice(1).reduce((sum, point, i) => sum + Math.hypot(point.x-route[i].x, point.y-route[i].y), 0);
   get("undo-route").disabled = get("clear-route").disabled = !route.length;
-  const instruction = travelMode === "ship" ? "Click or tap the map to place your ship." :
+  const instruction = travelMode === "ship" ? "Drag the ship, then click off it to finish." :
     travelMode === "route" ? "Click or tap to add waypoints." : "Drag the ship or choose a travel tool.";
   get("travel-status").textContent = route.length > 1 ? `${travelSummary(distance, sailingSpeed.valueAsNumber)} ${instruction}` : instruction;
 }
@@ -200,7 +211,7 @@ map.addEventListener("wheel", event => {
 }, {passive:false});
 map.addEventListener("pointerdown", event => {
   if (event.button !== 0) return;
-  if (event.target.closest("#ship-token") && !travelMode) {
+  if (event.target.closest("#ship-token") && travelMode !== "route") {
     const start = position(event.clientX, event.clientY);
     shipDrag = {id:event.pointerId, x:ship.x-start.x, y:ship.y-start.y};
     map.setPointerCapture(event.pointerId);
@@ -245,8 +256,8 @@ for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) map.add
   travelTap = null;
   if (type !== "pointerup") return;
   const point = position(event.clientX, event.clientY);
+  if (travelMode === "ship") setTravelMode("ship");
   if (point.x < 0 || point.x > width || point.y < 0 || point.y > height) return;
-  if (travelMode === "ship") { moveShip(point); setTravelMode("ship"); }
   if (travelMode === "route") { route.push(point); updateRoute(); }
 });
 map.addEventListener("keydown", event => {
@@ -262,6 +273,10 @@ map.addEventListener("keydown", event => {
     zoomBy(event.key === "-" ? 1 / 1.35 : 1.35);
   }
 });
+document.addEventListener("click", event => {
+  if (travelMode === "ship" && !event.target.closest("#map, #move-ship")) setTravelMode("ship");
+});
+window.addEventListener("load", () => get("help").showModal(), {once:true});
 new ResizeObserver(render).observe(map);
 render();
 </script></html>
