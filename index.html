@@ -3,9 +3,28 @@
 <title>Twelvefold Veil Archipelago</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#171b19;color:#f4ead5;font:16px system-ui;display:flex;flex-direction:column;height:100vh;height:100dvh}header{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:.75rem 1rem}h1{font:1.35rem Georgia;margin:0 auto 0 0}button,select{font:inherit;color:inherit;background:#2e3832;border:1px solid #9d987e;border-radius:.25rem;padding:.45rem .7rem;cursor:pointer}button:focus-visible,select:focus-visible,svg:focus-visible,g[role=button]:focus-visible{outline:3px solid #ffe2a1;outline-offset:3px}svg{min-height:0;flex:1;width:100%;touch-action:none;cursor:grab}svg:active{cursor:grabbing}g[role=button]{cursor:pointer}#note{position:absolute;bottom:1rem;left:1rem;right:1rem;max-width:28rem;background:#171b19;padding:1rem;border:1px solid #9d987e;border-radius:.25rem}#note button{float:right}#note p{margin:.5rem 0 0}a{color:#f6d492}
+
+#travel{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:0 1rem .6rem}
+#travel button[aria-pressed=true]{background:#f4ead5;color:#171b19}
+#travel-status{font-size:.875rem}
+#sailing-speed{width:4.5rem;font:inherit;color:inherit;background:#2e3832;border:1px solid #9d987e;border-radius:.25rem;padding:.25rem}
+#ship-token{cursor:move}
+#ruler-line{fill:none;stroke:#ffe2a1;stroke-width:3;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
 </style>
 <header><h1>Twelvefold Veil Archipelago</h1><select id="islands" aria-label="Find an island"><option value="">Find an island</option></select><button id="out" aria-label="Zoom out">−</button><button id="in" aria-label="Zoom in">+</button><button id="reset">Reset</button></header>
-<svg id="map" tabindex="0" aria-label="Archipelago map. Arrow keys pan. Plus and minus zoom." viewBox="0 0 2048 1447"><image width="2048" height="1447" href="archipelago-overview.webp"/><g id="tiles" aria-hidden="true" pointer-events="none"></g><g id="pins"></g></svg>
+<div id="travel" role="group" aria-label="Travel tools">
+  <button id="move-ship" aria-pressed="false">Place ship</button>
+  <button id="measure" aria-pressed="false">Measure route</button>
+  <button id="undo-route" disabled>Undo point</button>
+  <button id="clear-route" disabled>Clear route</button>
+  <label for="sailing-speed">Speed</label><input id="sailing-speed" type="number" min="0.1" step="any" value="6" aria-label="Sailing speed in knots"><span aria-hidden="true">kn</span>
+  <output id="travel-status" aria-live="polite">Drag the ship or choose a travel tool.</output>
+</div>
+<svg id="map" tabindex="0" aria-label="Archipelago map. Arrow keys pan. Plus and minus zoom." viewBox="0 0 2048 1447"><image width="2048" height="1447" href="archipelago-overview.webp"/><g id="tiles" aria-hidden="true" pointer-events="none"></g><polyline id="ruler-line" pointer-events="none"/><g id="pins"></g>
+<g id="ship-token" role="button" tabindex="0" aria-label="Ship. Drag or use the arrow keys to move it.">
+  <title>Ship</title><circle r="1" fill="#253b44" stroke="#ffe2a1" stroke-width=".12"/>
+  <path d="M-.67 .25H.67L.42 .58H-.39ZM-.07 -.67V.1H-.55ZM.06 -.55L.52 .1H.06Z" fill="#fff2cd"/>
+</g></svg>
 <aside id="note" hidden><button id="close" aria-label="Close island details">×</button><strong id="name"></strong><p id="description"></p></aside>
 <script>
 const locations = [
@@ -67,6 +86,66 @@ function renderTiles(matrix) {
     }
   }
 }
+const shipToken = get("ship-token");
+const ship = {x:550, y:1055};
+const route = [];
+// Approximate chart positions of the two harbor marks in the 2048 × 1447 viewBox.
+const blackBrineHarbor = {x:517, y:1030};
+const grimWakeHarbor = {x:385, y:350};
+const referenceMiles = 6 * 24 * 6;
+const milesPerUnit = referenceMiles / Math.hypot(
+  grimWakeHarbor.x - blackBrineHarbor.x,
+  grimWakeHarbor.y - blackBrineHarbor.y
+);
+const sailingSpeed = get("sailing-speed");
+function travelSummary(distance, knots) {
+  const miles = distance * milesPerUnit;
+  const distanceLabel = `${Math.round(miles).toLocaleString()} nautical miles`;
+  if (!Number.isFinite(knots) || knots <= 0) return `${distanceLabel}. Enter a positive sailing speed.`;
+  const hours = Math.round(miles / knots);
+  const days = Math.floor(hours / 24);
+  const remainingHours = hours % 24;
+  const duration = [
+    days ? `${days} ${days === 1 ? "day" : "days"}` : "",
+    remainingHours ? `${remainingHours} ${remainingHours === 1 ? "hour" : "hours"}` : ""
+  ].filter(Boolean).join(" ") || "under 1 hour";
+  return `${distanceLabel} · about ${duration} at ${knots} kn.`;
+}
+let travelMode = "";
+let shipDrag = null;
+let travelTap = null;
+
+function setTravelMode(mode) {
+  travelMode = travelMode === mode ? "" : mode;
+  get("move-ship").setAttribute("aria-pressed", String(travelMode === "ship"));
+  get("measure").setAttribute("aria-pressed", String(travelMode === "route"));
+  updateRoute();
+}
+function updateRoute() {
+  get("ruler-line").setAttribute("points", route.map(point => [point.x, point.y].join(",")).join(" "));
+  const distance = route.slice(1).reduce((sum, point, i) => sum + Math.hypot(point.x-route[i].x, point.y-route[i].y), 0);
+  get("undo-route").disabled = get("clear-route").disabled = !route.length;
+  const instruction = travelMode === "ship" ? "Click or tap the map to place your ship." :
+    travelMode === "route" ? "Click or tap to add waypoints." : "Drag the ship or choose a travel tool.";
+  get("travel-status").textContent = route.length > 1 ? `${travelSummary(distance, sailingSpeed.valueAsNumber)} ${instruction}` : instruction;
+}
+function moveShip(point) {
+  ship.x = Math.max(0, Math.min(width, point.x));
+  ship.y = Math.max(0, Math.min(height, point.y));
+  render();
+}
+sailingSpeed.addEventListener("input", updateRoute);
+get("move-ship").onclick = () => setTravelMode("ship");
+get("measure").onclick = () => setTravelMode("route");
+get("undo-route").onclick = () => { route.pop(); updateRoute(); };
+get("clear-route").onclick = () => { route.length = 0; updateRoute(); };
+shipToken.addEventListener("keydown", event => {
+  const direction = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1]}[event.key];
+  if (!direction) return;
+  event.preventDefault();
+  event.stopPropagation();
+  moveShip({x:ship.x+direction[0]*30/zoom,y:ship.y+direction[1]*30/zoom});
+});
 function render() {
   const w = width / zoom, h = height / zoom;
   x = Math.max(w / 2, Math.min(width - w / 2, x));
@@ -76,6 +155,7 @@ function render() {
   if (!matrix || matrix.a <= 0) return;
   renderTiles(matrix);
   const scale = 17 / matrix.a;
+  shipToken.setAttribute("transform", `translate(${ship.x} ${ship.y}) scale(${scale})`);
   for (const [pin, place] of pins) pin.setAttribute("transform", `translate(${place.x} ${place.y}) scale(${scale})`);
 }
 function position(clientX, clientY) {
@@ -119,11 +199,27 @@ map.addEventListener("wheel", event => {
   zoomBy(Math.exp(-event.deltaY * .002), position(event.clientX, event.clientY));
 }, {passive:false});
 map.addEventListener("pointerdown", event => {
-  if (event.target.closest('[role="button"]') || event.button !== 0) return;
+  if (event.button !== 0) return;
+  if (event.target.closest("#ship-token") && !travelMode) {
+    const start = position(event.clientX, event.clientY);
+    shipDrag = {id:event.pointerId, x:ship.x-start.x, y:ship.y-start.y};
+    map.setPointerCapture(event.pointerId);
+    return;
+  }
+  if (travelMode && !points.size) travelTap = {id:event.pointerId,x:event.clientX,y:event.clientY};
+  else travelTap = null;
+  if (event.target.closest('[role="button"]') && !travelMode) return;
   points.set(event.pointerId, [event.clientX, event.clientY]);
   map.setPointerCapture(event.pointerId);
 });
 map.addEventListener("pointermove", event => {
+  if (shipDrag?.id === event.pointerId) {
+    const point = position(event.clientX, event.clientY);
+    moveShip({x:point.x+shipDrag.x,y:point.y+shipDrag.y});
+    return;
+  }
+  if (travelTap?.id === event.pointerId && Math.hypot(travelTap.x-event.clientX, travelTap.y-event.clientY) > 6) travelTap = null;
+  if (travelTap?.id === event.pointerId) return;
   const last = points.get(event.pointerId);
   if (!last) return;
   const now = [event.clientX, event.clientY];
@@ -142,7 +238,17 @@ map.addEventListener("pointermove", event => {
     render();
   }
 });
-for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) map.addEventListener(type, event => points.delete(event.pointerId));
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) map.addEventListener(type, event => {
+  points.delete(event.pointerId);
+  if (shipDrag?.id === event.pointerId) shipDrag = null;
+  if (travelTap?.id !== event.pointerId) return;
+  travelTap = null;
+  if (type !== "pointerup") return;
+  const point = position(event.clientX, event.clientY);
+  if (point.x < 0 || point.x > width || point.y < 0 || point.y > height) return;
+  if (travelMode === "ship") { moveShip(point); setTravelMode("ship"); }
+  if (travelMode === "route") { route.push(point); updateRoute(); }
+});
 map.addEventListener("keydown", event => {
   const steps = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1]};
   if (steps[event.key]) {
